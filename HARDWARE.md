@@ -30,19 +30,19 @@ after about five years (see [History](#history)).
 
 ## Parts
 
-| Ref | Part | Notes |
-|-----|------|-------|
-| U1  | Wemos D1 mini (ESP8266) | Plugs into 2 × 8-pin female headers |
+| Ref | Part                                           | Notes                                            |
+| --- | ---------------------------------------------- | ------------------------------------------------ |
+| U1  | Wemos D1 mini (ESP8266)                        | Plugs into 2 × 8-pin female headers              |
 | K1  | NEC/KEMET UC2-3NJ, DPDT signal relay, 3 V coil | 64.3 Ω coil, must switch at 2.25 V, contacts 1 A |
-| Q1  | NPN, TO-92, pinout E-B-C (2N3904 / PN2222) | A BC547 has C-B-E: turn it around |
-| D   | 1N4148 | Flyback diode |
-| R1  | 1 kΩ | Base resistor |
-| R2  | 6.8 Ω | Coil series resistor |
-| R3  | 10 kΩ | Base pull-down |
-| J1  | 4-way screw terminal | |
-| –   | Adjustable step-down module | Set to 3.0 V before connecting the LEDs |
-| –   | 2 × 3 V filament LEDs (~10 cm) | In parallel |
-| –   | Perfboard 3 × 7 cm, hookup wire | |
+| Q1  | NPN, TO-92, pinout E-B-C (2N3904 / PN2222)     | A BC547 has C-B-E: turn it around                |
+| D   | 1N4148                                         | Flyback diode                                    |
+| R1  | 1 kΩ                                           | Base resistor                                    |
+| R2  | 6.8 Ω                                          | Coil series resistor                             |
+| R3  | 10 kΩ                                          | Base pull-down                                   |
+| J1  | 4-way screw terminal                           |                                                  |
+| –   | Adjustable step-down module                    | Set to 3.0 V before connecting the LEDs          |
+| –   | 2 × 3 V filament LEDs (~10 cm)                 | In parallel                                      |
+| –   | Perfboard 3 × 7 cm, hookup wire                |                                                  |
 
 ## Board layout
 
@@ -54,17 +54,17 @@ is at the top of the top view and at the bottom of the bottom view.
 
 ![Top view](docs/board-top.svg)
 
-| Part | Holes |
-|------|-------|
-| D1 mini header (3V3, D8, D7, D6, D5, D0, A0, RST) | A01–H01 |
-| D1 mini header (5V, G, D4, D3, D2, D1, RX, TX) | A10–H10 |
-| R1 1 kΩ | B05–F05 |
-| R2 6.8 Ω | A06–E06 |
-| R3 10 kΩ | H05–H09 |
-| Q1 (flat side facing the diode) | C = I04, B = I05, E = I06 |
-| D 1N4148 | cathode J02, anode J04 |
-| K1 relay (dot at L02) | L02, M02, N02, O02 / L04, M04, N04, O04 |
-| J1 terminal T1–T4 | L10, M10, N10, O10 |
+| Part                                              | Holes                                   |
+| ------------------------------------------------- | --------------------------------------- |
+| D1 mini header (3V3, D8, D7, D6, D5, D0, A0, RST) | A01–H01                                 |
+| D1 mini header (5V, G, D4, D3, D2, D1, RX, TX)    | A10–H10                                 |
+| R1 1 kΩ                                           | B05–F05                                 |
+| R2 6.8 Ω                                          | A06–E06                                 |
+| R3 10 kΩ                                          | H05–H09                                 |
+| Q1 (flat side facing the diode)                   | C = I04, B = I05, E = I06               |
+| D 1N4148                                          | cathode J02, anode J04                  |
+| K1 relay (dot at L02)                             | L02, M02, N02, O02 / L04, M04, N04, O04 |
+| J1 terminal T1–T4                                 | L10, M10, N10, O10                      |
 
 The D1 mini plugs in with its USB port facing left (towards column A).
 
@@ -74,17 +74,17 @@ The D1 mini plugs in with its USB port facing left (towards column A).
 
 Orange marks the relay output path (changed in revision 2).
 
-| Net | Connections |
-|-----|-------------|
-| +5 V | T2 (M10) ↔ D1 5V (A10) |
-| GND | T1 (L10) ↔ K10 ↔ I08 ↔ Q1 emitter (I06); D1 G (B10) ↔ B09 ↔ R3 (H09) ↔ I08 |
-| 3V3 | D1 3V3 (A01) ↔ R2 (A06) |
-| Coil + | R2 (E06) ↔ E02 ↔ diode cathode (J02) ↔ coil pin L04 |
-| Coil − | Q1 collector (I04) ↔ diode anode (J04) ↔ coil pin L02 |
-| D8 | D1 D8 (B01) ↔ R1 (B05) |
-| Base | R1 (F05) ↔ R3 (H05) ↔ Q1 base (I05) |
-| 3 V in | T3 (N10) ↔ COM 1 (N02) ↔ COM 2 (N04) |
-| LED + | T4 (O10) ↔ NO 1 (O02) ↔ NO 2 (O04) |
+| Net    | Connections                                                                |
+| ------ | -------------------------------------------------------------------------- |
+| +5 V   | T2 (M10) ↔ D1 5V (A10)                                                     |
+| GND    | T1 (L10) ↔ K10 ↔ I08 ↔ Q1 emitter (I06); D1 G (B10) ↔ B09 ↔ R3 (H09) ↔ I08 |
+| 3V3    | D1 3V3 (A01) ↔ R2 (A06)                                                    |
+| Coil + | R2 (E06) ↔ E02 ↔ diode cathode (J02) ↔ coil pin L04                        |
+| Coil − | Q1 collector (I04) ↔ diode anode (J04) ↔ coil pin L02                      |
+| D8     | D1 D8 (B01) ↔ R1 (B05)                                                     |
+| Base   | R1 (F05) ↔ R3 (H05) ↔ Q1 base (I05)                                        |
+| 3 V in | T3 (N10) ↔ COM 1 (N02) ↔ COM 2 (N04)                                       |
+| LED +  | T4 (O10) ↔ NO 1 (O02) ↔ NO 2 (O04)                                         |
 
 The NC contacts (M02, M04) are not used.
 
@@ -97,12 +97,12 @@ open. If it's the other way round, use column M for the output.
 
 ## Terminals and outside wiring
 
-| Terminal | Hole | Function | Connect to |
-|----------|------|----------|------------|
-| T1 | L10 | GND in | Power supply GND, converter IN− |
-| T2 | M10 | +5 V in (D1 mini only) | Power supply +5 V, converter IN+ |
-| T3 | N10 | 3 V in | Converter OUT+ |
-| T4 | O10 | LED + out | Both LED anodes |
+| Terminal | Hole | Function               | Connect to                       |
+| -------- | ---- | ---------------------- | -------------------------------- |
+| T1       | L10  | GND in                 | Power supply GND, converter IN−  |
+| T2       | M10  | +5 V in (D1 mini only) | Power supply +5 V, converter IN+ |
+| T3       | N10  | 3 V in                 | Converter OUT+                   |
+| T4       | O10  | LED + out              | Both LED anodes                  |
 
 Both LED cathodes connect directly to the converter's OUT−.
 
