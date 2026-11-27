@@ -1,8 +1,8 @@
+#include <Arduino.h>
+#include <ESP8266WiFi.h>
 #include <PubSubClient.h>
 
-#include "ESP8266WiFi.h"
-
-// Read settingd from config.h
+// Read settings from config.h
 #include "config.h"
 
 #ifdef DEBUG
@@ -13,72 +13,110 @@
 #define DEBUG_PRINTLN(x)
 #endif
 
-// Create an ESP8266 WiFiClient class to connect to the MQTT server.
-WiFiClient espClient;
-// or... use WiFiFlientSecure for SSL
-// WiFiClientSecure espClient;
+// Defaults for settings that older config.h files do not have yet
+#ifndef MQTT_RECONNECT_INTERVAL
+#define MQTT_RECONNECT_INTERVAL 5000
+#endif
+#ifndef MQTT_WIFI_RESET_AFTER
+#define MQTT_WIFI_RESET_AFTER 300000
+#endif
+#ifndef MQTT_RESTART_AFTER
+#define MQTT_RESTART_AFTER 900000
+#endif
+#ifndef STATE_RESTORE_TIMEOUT
+#define STATE_RESTORE_TIMEOUT 3000
+#endif
 
-// Initialize MQTT
+// Topic prefix. Kept with the leading slash so existing automations keep
+// working.
+#define TOPIC_PREFIX "/d1singleled/"
+
+WiFiClient espClient;
 PubSubClient mqttClient(espClient);
-// used for splitting arguments to effects
-String s = String();
+
+// MQTT topics, built once in setup(). The MAC is 17 characters, the longest
+// topic ("/d1singleled/discovery/" + MAC) is 40 characters plus terminator.
+char clientMac[18];
+char clientId[32];
+char topicAll[32];
+char topicPrivate[48];
+char topicState[48];
+char topicDiscovery[48];
+char topicLastWill[48];
 
 // Variable to store Wifi retries (required to catch some problems when i.e. the
 // wifi ap mac address changes)
 uint8_t wifiConnectionRetries = 0;
 
-// Logic switches and temporary vars
-bool readyToUpload = false;
-bool initialPublish = false;
-// unsigned long lastBlinkStart = 0;
-// unsigned long blinkDelay = 0;
-// uint8_t blinkAmount = 0;
+// State
+bool ledState = false;          // what the output is currently set to
+bool statePublished = false;    // current state was sent to the state topic
+bool initialPublish = false;    // discovery message was sent
+bool stateRestored = false;     // retained state was applied (or timed out)
+unsigned long mqttConnectedAt = 0;
+unsigned long lastMqttReconnectAttempt = 0;
+unsigned long mqttDownSince = 0;  // 0 = MQTT is connected
+bool wifiResetDone = false;
+
+// Switch the output. Only touches the pin when the state really changes, so
+// repeated commands or reconnects never make the relay click.
+void setLed(bool on) {
+  if (on == ledState) {
+    return;
+  }
+  ledState = on;
+  digitalWrite(LED_PIN, on ? HIGH : LOW);
+  statePublished = false;
+  DEBUG_PRINT("LED switched ");
+  DEBUG_PRINTLN(on ? "on" : "off");
+}
+
+// Drop the TCP connection without sending an MQTT DISCONNECT, so the broker
+// publishes the last will and the main loop performs a clean reconnect.
+void mqttDropConnection() {
+  DEBUG_PRINTLN("Dropping MQTT connection to force a clean reconnect");
+  espClient.stop();
+}
+
+// Publish wrapper: PubSubClient does not close the socket when a write is only
+// partially sent. The half-written packet corrupts the stream (broker logs
+// "malformed packet" and kicks us), so drop the connection ourselves.
+bool mqttPublish(const char* topic, const char* payload, bool retained) {
+  if (mqttClient.publish(topic, payload, retained)) {
+    return true;
+  }
+  mqttDropConnection();
+  return false;
+}
 
 bool mqttReconnect() {
-  // Create a client ID based on the MAC address
-  String clientId = String("D1SINGLELED") + "-";
-  clientId += String(WiFi.macAddress());
+  DEBUG_PRINT("Attempting MQTT connection...");
 
-  // Loop 5 times or until we're reconnected
-  int counter = 0;
-  while (!mqttClient.connected()) {
-    counter++;
-    if (counter > 5) {
-      DEBUG_PRINTLN("Exiting MQTT reconnect loop");
-      return false;
-    }
-
-    DEBUG_PRINT("Attempting MQTT connection...");
-
-    // Attempt to connect
-    String clientMac = WiFi.macAddress();
-    char lastWillTopic[39] = "/d1singleled/lastwill/";
-    strcat(lastWillTopic, clientMac.c_str());
-    if (mqttClient.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD, lastWillTopic, 1, 1, clientMac.c_str())) {
-      DEBUG_PRINTLN("connected");
-
-      // clearing last will message
-      mqttClient.publish(lastWillTopic, "", true);
-
-      // subscribe to "all" topic
-      mqttClient.subscribe("/d1singleled/all", 1);
-
-      // subscript to the mac address (private) topic
-      char topic[30];
-      strcat(topic, "/d1singleled/");
-      strcat(topic, clientMac.c_str());
-      mqttClient.subscribe(topic, 1);
-
-      return true;
-    } else {
-      DEBUG_PRINT("failed, rc=");
-      DEBUG_PRINT(mqttClient.state());
-      DEBUG_PRINTLN(" try again in 2 seconds");
-      // Wait 1 second before retrying
-      delay(1000);
-    }
+  if (!mqttClient.connect(clientId, MQTT_USERNAME, MQTT_PASSWORD, topicLastWill,
+                          1, true, clientMac)) {
+    DEBUG_PRINT("failed, rc=");
+    DEBUG_PRINTLN(mqttClient.state());
+    return false;
   }
-  return false;
+  DEBUG_PRINTLN("connected");
+
+  // Clear the last will and subscribe to the control topics. If the state was
+  // not restored yet (first connection after boot), also listen to our own
+  // retained state topic once.
+  if (!mqttPublish(topicLastWill, "", true) ||
+      !mqttClient.subscribe(topicAll, 1) ||
+      !mqttClient.subscribe(topicPrivate, 1) ||
+      (!stateRestored && !mqttClient.subscribe(topicState, 1))) {
+    DEBUG_PRINTLN("Post-connect setup failed");
+    mqttDropConnection();
+    return false;
+  }
+
+  // The broker may have published our last will, so announce ourselves again
+  initialPublish = false;
+  statePublished = false;
+  mqttConnectedAt = millis();
+  return true;
 }
 
 // connect to wifi
@@ -90,11 +128,11 @@ bool wifiConnect() {
   wifiConnectionRetries += 1;
   int retryCounter = CONNECT_TIMEOUT * 1000;
   WiFi.setSleepMode(WIFI_NONE_SLEEP);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   WiFi.mode(WIFI_STA);  //  Force the ESP into client-only mode
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   delay(1);
   DEBUG_PRINT("My Mac: ");
-  DEBUG_PRINTLN(WiFi.macAddress());
+  DEBUG_PRINTLN(clientMac);
   DEBUG_PRINT("Reconnecting to Wifi ");
   DEBUG_PRINT(wifiConnectionRetries);
   DEBUG_PRINT("/20 ");
@@ -120,73 +158,95 @@ bool wifiConnect() {
   return true;
 }
 
-// helper functions
-// Thanks to https://gist.github.com/mattfelsen/9467420
-String getValue(String data, char separator, int index) {
-  int found = 0;
-  int strIndex[] = {0, -1};
-  int maxIndex = data.length();
-
-  for (int i = 0; i <= maxIndex && found <= index; i++) {
-    if (data.charAt(i) == separator || i == maxIndex) {
-      found++;
-      strIndex[0] = strIndex[1] + 1;
-      strIndex[1] = (i == maxIndex) ? i + 1 : i;
-    }
-  }
-  return found > index ? data.substring(strIndex[0], strIndex[1]) : "";
-}
-
-// logic
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
-  payload[length] = '\0';
-  unsigned int numOfOptions = 0;
+  // payload is not null terminated and may fill the whole buffer, so don't
+  // write a terminator into it
+  String s;
+  s.concat((const char*)payload, length);
+  s.trim();
+
   DEBUG_PRINT("Message arrived: Topic [");
   DEBUG_PRINT(topic);
   DEBUG_PRINT("] | Data [");
-  for (unsigned int i = 0; i < length; i++) {
-    DEBUG_PRINT((char)payload[i]);
-    if ((char)payload[i] == ';') {
-      numOfOptions++;
+  DEBUG_PRINT(s);
+  DEBUG_PRINTLN("]");
+
+  bool isOn = s.equalsIgnoreCase("on");
+  bool isOff = s.equalsIgnoreCase("off");
+
+  if (strcmp(topic, topicState) == 0) {
+    // Our own retained state from before a reboot. Apply it once, then stop
+    // listening so our own state updates are not echoed back.
+    if (!stateRestored) {
+      if (isOn || isOff) {
+        DEBUG_PRINTLN("Restoring retained state");
+        setLed(isOn);
+      }
+      stateRestored = true;
+      mqttClient.unsubscribe(topicState);
+      statePublished = false;
     }
+    return;
   }
-  DEBUG_PRINT("] - Found ");
-  DEBUG_PRINT(numOfOptions);
-  DEBUG_PRINTLN(" options.");
 
-  s = String((char*)payload);
-
-  // Just keep one as an example. I.E. request the cfg values
-  if (s == "on") {
-    DEBUG_PRINTLN("MQTT Requests enable the LED");
-    digitalWrite(LED_PIN, HIGH);
-  } else if (s == "off") {
-    DEBUG_PRINTLN("MQTT Requests disable the LED");
-    digitalWrite(LED_PIN, LOW);
+  if (isOn) {
+    DEBUG_PRINTLN("MQTT requests enable the LED");
+    setLed(true);
+  } else if (isOff) {
+    DEBUG_PRINTLN("MQTT requests disable the LED");
+    setLed(false);
   } else {
     DEBUG_PRINTLN("Unknown request");
   }
+
+  // A real command always wins over a retained state that might still arrive
+  if (!stateRestored && (isOn || isOff)) {
+    stateRestored = true;
+    mqttClient.unsubscribe(topicState);
+  }
+  // Confirm the command even if the state did not change
+  statePublished = false;
 }
 
 void setup() {
+  // Set the output first so it is defined while WiFi connects. D8 (GPIO15)
+  // must be LOW at boot anyway.
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+
 #ifdef DEBUG
   Serial.begin(SERIAL_BAUD);  // initialize serial connection
   // delay for the serial monitor to start
   delay(3000);
 #endif
 
+#ifndef RESTORE_STATE
+  // Nothing to restore, start with the output off
+  stateRestored = true;
+#endif
+
+  // Build all topics once
+  String mac = WiFi.macAddress();
+  snprintf(clientMac, sizeof(clientMac), "%s", mac.c_str());
+  snprintf(clientId, sizeof(clientId), "D1SINGLELED-%s", clientMac);
+  snprintf(topicAll, sizeof(topicAll), TOPIC_PREFIX "all");
+  snprintf(topicPrivate, sizeof(topicPrivate), TOPIC_PREFIX "%s", clientMac);
+  snprintf(topicState, sizeof(topicState), TOPIC_PREFIX "state/%s", clientMac);
+  snprintf(topicDiscovery, sizeof(topicDiscovery), TOPIC_PREFIX "discovery/%s",
+           clientMac);
+  snprintf(topicLastWill, sizeof(topicLastWill), TOPIC_PREFIX "lastwill/%s",
+           clientMac);
+
   // Start the Pub/Sub client
   mqttClient.setServer(MQTT_SERVER, MQTT_SERVERPORT);
   mqttClient.setCallback(mqttCallback);
+  mqttClient.setKeepAlive(60);
 
   // initial delay to let millis not be 0
   delay(1);
 
   // initial wifi connect
   wifiConnect();
-
-  // set button pin
-  pinMode(LED_PIN, OUTPUT);
 }
 
 void loop() {
@@ -194,46 +254,65 @@ void loop() {
   if (WiFi.status() != WL_CONNECTED) {
     DEBUG_PRINTLN("Calling wifiConnect() as it seems to be required");
     wifiConnect();
-    DEBUG_PRINTLN("My MAC: " + String(WiFi.macAddress()));
   }
 
-  if ((WiFi.status() == WL_CONNECTED) && (!mqttClient.connected())) {
-    delay(500);
+  if (WiFi.status() == WL_CONNECTED && !mqttClient.connected()) {
+    unsigned long now = millis();
+    if (mqttDownSince == 0) {
+      mqttDownSince = now;
+      wifiResetDone = false;
+    }
 
-    DEBUG_PRINTLN("MQTT is not connected, let's try to reconnect");
-    if (!mqttReconnect()) {
-      // This should not happen, but seems to...
-      DEBUG_PRINTLN("MQTT was unable to connect! Exiting the upload loop");
-      delay(500);
-      // force reconnect to mqtt
-      initialPublish = false;
-    } else {
-      // readyToUpload = true;
-      DEBUG_PRINTLN("MQTT successfully reconnected");
+    // Only attempt MQTT reconnection every few seconds to prevent rapid
+    // reconnect loops
+    if (now - lastMqttReconnectAttempt >= MQTT_RECONNECT_INTERVAL) {
+      lastMqttReconnectAttempt = now;
+      DEBUG_PRINTLN("MQTT is not connected, let's try to reconnect");
+
+      if (mqttReconnect()) {
+        DEBUG_PRINTLN("MQTT successfully reconnected");
+        mqttDownSince = 0;
+      } else if (now - mqttDownSince >= MQTT_RESTART_AFTER) {
+        // Last resort. Restarting switches the output off until the state is
+        // restored, so this is kept rare.
+        DEBUG_PRINTLN("No MQTT connection for too long. Restarting ESP8266!");
+        ESP.restart();
+      } else if (!wifiResetDone && now - mqttDownSince >= MQTT_WIFI_RESET_AFTER) {
+        DEBUG_PRINTLN("No MQTT connection for a while, forcing WiFi reconnect");
+        wifiResetDone = true;
+        wifiConnect();
+      }
     }
   }
 
-  if ((WiFi.status() == WL_CONNECTED) && (!initialPublish)) {
-    DEBUG_PRINT("MQTT discovery publish loop:");
+  if (mqttClient.connected()) {
+    // If no retained state arrives shortly after the first connection, there
+    // is nothing to restore
+    if (!stateRestored && millis() - mqttConnectedAt >= STATE_RESTORE_TIMEOUT) {
+      DEBUG_PRINTLN("No retained state found, keeping the output off");
+      stateRestored = true;
+      mqttClient.unsubscribe(topicState);
+      statePublished = false;
+    }
 
-    String clientMac = WiFi.macAddress();  // 17 chars
-    char topic[40] = "/d1singleled/discovery/";
-    strcat(topic, clientMac.c_str());
+    if (!initialPublish) {
+      DEBUG_PRINT("MQTT discovery publish:");
+      if (mqttPublish(topicDiscovery, VERSION, true)) {
+        DEBUG_PRINTLN(" successful");
+        initialPublish = true;
+      } else {
+        DEBUG_PRINTLN(" FAILED!");
+      }
+    }
 
-    if (mqttClient.publish(topic, VERSION, true)) {
-      // Publishing values successful, removing them from cache
-      DEBUG_PRINTLN(" successful");
-
-      initialPublish = true;
-    } else {
-      DEBUG_PRINTLN(" FAILED!");
+    // Report the state, but not before the old state was restored, so a
+    // reboot does not overwrite it with "off"
+    if (stateRestored && !statePublished && mqttClient.connected()) {
+      if (mqttPublish(topicState, ledState ? "on" : "off", true)) {
+        statePublished = true;
+      }
     }
   }
-
-  // implement the blinking stuff here. use those vars:
-  // unsigned long lastBlinkStart = 0;
-  // unsigned long blinkDelay = 0;
-  // uint8_t blinkAmount = 0;
 
   // calm down, boy
   delay(10);

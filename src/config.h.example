@@ -3,7 +3,7 @@
 
  /************************ Development settings ********************************/
   //#define DEBUG
-  #define VERSION         "0.1"
+  #define VERSION         "0.2"
   #define SERIAL_BAUD     115200
 
   /************************* WiFi Access Point *********************************/
@@ -18,7 +18,22 @@
   #define MQTT_PASSWORD   ""
 
   /*************************** Features Setup *********************************/
-  // LED Pin
+  // Output pin driving the relay transistor (see HARDWARE.md)
   #define LED_PIN D8
+
+  // Restore the last state after a reboot from the retained state topic
+  // (/d1singleled/state/MAC). Comment out to always start with the output off.
+  #define RESTORE_STATE
+  // How long to wait for the retained state after connecting (ms)
+  #define STATE_RESTORE_TIMEOUT 3000
+
+  /************************* Connection handling ********************************/
+  // Time between MQTT reconnect attempts (ms)
+  #define MQTT_RECONNECT_INTERVAL 5000
+  // Force a WiFi reconnect after this long without MQTT (ms)
+  #define MQTT_WIFI_RESET_AFTER   300000
+  // Restart the ESP after this long without MQTT (ms). A restart switches the
+  // output off until the state is restored, so keep this long.
+  #define MQTT_RESTART_AFTER      900000
 
 #endif
